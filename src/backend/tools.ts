@@ -96,7 +96,10 @@ export interface McpHost {
   accountOf(person: string): Promise<unknown>;
   /** The catalog a connection's queries are decoded in; the global registry when absent. */
   catalogFor?(connection: ConnectionRecord, call: McpCall): Promise<ShapeCatalog | undefined>;
-  /** Whether a request is inside the connection's scope; everything is when absent. */
+  /**
+   * Whether a request is inside the connection's scope, narrowing it further. The package itself
+   * already holds every call to `connection.scope` (see `scopeAllows`); this runs after that check.
+   */
   inScope?(connection: ConnectionRecord, request: { tool: string; input: unknown; needs: readonly Need[] }): boolean | Promise<boolean>;
   /** Whether `shape` is `ancestor` or a sub-shape of it, for capabilities on a super-shape. */
   isShapeOrSubShape?(shape: string, ancestor: string): boolean;
@@ -143,6 +146,24 @@ export function appShapesOf(catalog: ShapeCatalog | undefined): ((shape: string)
   return (shape) => catalog.has(shape) && !builtIn.has(shape);
 }
 
+/**
+ * The connection's own scope, held by the package: when its person limited it (`scope` not empty),
+ * a call must name its `place`, and that place must be one of the scope's IRIs exactly. A call
+ * with no place, or a place that is not a string, is outside. An empty scope sets no limit.
+ */
+export function scopeAllows(connection: ConnectionRecord, call: McpCall): boolean {
+  const scope = connection.scope ?? [];
+  if (scope.length === 0) return true;
+  const place = call.input.place;
+  return typeof place === 'string' && scope.includes(place);
+}
+
+/** The package's scope check, then the host's own (`inScope`), which may narrow it further. */
+async function inScope(host: McpHost, connection: ConnectionRecord, call: McpCall, needs: readonly Need[]): Promise<boolean> {
+  if (!scopeAllows(connection, call)) return false;
+  return !host.inScope || (await host.inScope(connection, { tool: call.tool, input: call.input, needs }));
+}
+
 async function decide(
   host: McpHost,
   connection: ConnectionRecord,
@@ -152,7 +173,7 @@ async function decide(
 ): Promise<ToolOutcome | undefined> {
   if (host.placeInput?.required && call.input.place === undefined)
     return refuse(host, 'bad-input', 'Say where this works: `place` is required.');
-  if (host.inScope && !(await host.inScope(connection, { tool: call.tool, input: call.input, needs })))
+  if (!(await inScope(host, connection, call, needs)))
     return refuse(host, 'out-of-scope', 'That is outside where this agent may work.');
   const verdict = evaluate(await grantsOf(host, connection, call), needs, host.declarations, {
     ...(host.isShapeOrSubShape ? { isShapeOrSubShape: host.isShapeOrSubShape } : {}),
@@ -221,7 +242,7 @@ export async function runQueryTool(
   if (!allowedOperations) return refuse(host, 'unknown-tool', `There is no tool called ${tool}.`);
   const json = tool === 'read' ? capRead(rawQuery, host.readLimit ?? 100) : rawQuery;
   // A place outside the scope loads nothing: the catalog is that place's.
-  if (host.inScope && !(await host.inScope(connection, { tool: call.tool, input: call.input, needs: [] })))
+  if (!(await inScope(host, connection, call, [])))
     return refuse(host, 'out-of-scope', 'That is outside where this agent may work.');
   let decoded;
   let catalog: ShapeCatalog | undefined;
@@ -256,11 +277,15 @@ export async function runQueryTool(
   }
 }
 
-/** Run an opened provider method. */
-export async function runCall(host: McpHost, connection: ConnectionRecord, callableId: unknown, input: unknown): Promise<ToolOutcome> {
+/**
+ * Run an opened provider method. `place` is the tool's own top-level `place` (where it works): the
+ * scope, the grants and the routing judge that, never a `place` inside the callable's input.
+ */
+export async function runCall(host: McpHost, connection: ConnectionRecord, callableId: unknown, input: unknown, place?: unknown): Promise<ToolOutcome> {
   const callable = typeof callableId === 'string' ? host.callables?.find((c) => c.id === callableId) : undefined;
   if (!callable) return refuse(host, 'unknown-tool', `Nothing called ${String(callableId)} is open to agents.`);
-  const call: McpCall = { tool: 'call', input: { ...asInput(input), callable: callable.id } };
+  const { place: _ignored, ...payload } = asInput(input);
+  const call: McpCall = { tool: 'call', input: { ...payload, callable: callable.id, ...(place !== undefined ? { place } : {}) } };
   const refused = await decide(host, connection, call, [{ kind: KIND.call, callable: callable.id }]);
   if (refused) return refused;
   try {

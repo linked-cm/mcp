@@ -23,6 +23,14 @@ An app with more than one place (projects, apps, branches …) gives the endpoin
 
 `inScope` and `catalogFor` see the call too.
 
+## Scope
+
+A connection's `scope` lists the places its person allowed it to work in. The package holds every call to it, whatever the host does: when the scope is not empty, a call must name its `place`, and that place must be one of the scope's IRIs exactly; anything else is refused as `out-of-scope` before a catalog loads or anything runs. An empty scope sets no limit. The host's `inScope` runs after that check and can only narrow it.
+
+The `call` tool is decided in its top-level `place`, like every other tool. A `place` inside the callable's own `input` is passed to the callable unchanged, but it is not where the call works.
+
+The connection's own grants (`mcp:ConnectionLayer`) always bind, even when the declarations leave that layer out or declare no layers at all.
+
 ## Develop
 
 ```sh

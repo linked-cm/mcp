@@ -167,7 +167,7 @@ export function createMcpHandler(host: McpHost, options: Omit<McpProviderOptions
       } else if (tool in QUERY_TOOLS) {
         outcome = await runQueryTool(host, connection, tool, args.query, args);
       } else if (tool === 'call') {
-        outcome = await runCall(host, connection, args.callable, args.input);
+        outcome = await runCall(host, connection, args.callable, args.input, args.place);
       } else {
         const hostTool = host.tools?.find((t) => t.name === tool);
         outcome = hostTool
