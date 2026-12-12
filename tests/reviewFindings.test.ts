@@ -153,3 +153,24 @@ describe('MCP3: the connection layer always binds', () => {
     expect(evaluate(grants, need, declarations)).toEqual({ ok: true });
   });
 });
+
+describe('owner rule: no role is global — an agent gets only what its person holds in that place', () => {
+  // The host's layer is entity-bound: the person holds the editor role in X, nothing in Y.
+  const entityBound = hostWith({
+    placeInput: { schema: { type: 'string' }, required: true },
+    grantsFor: async (_c, call) => ({ [WORKSPACE]: new Set(call?.input.place === 'X' ? ALL : []) }),
+  });
+
+  it('a role in X gives the agent nothing in Y, even with an unscoped connection', async () => {
+    const client = await connect(await endpoint(entityBound), []);
+    const inY: any = await client.callTool({ name: 'call', arguments: { callable: ARCHIVE, place: 'Y' } });
+    expect(inY.structuredContent).toMatchObject({ refused: true, reason: 'not-granted', missing: [{ withheldBy: [WORKSPACE] }] });
+    expect(ran).toEqual([]);
+  });
+
+  it('positive control: the same agent keeps it in X', async () => {
+    const client = await connect(await endpoint(entityBound), []);
+    const inX: any = await client.callTool({ name: 'call', arguments: { callable: ARCHIVE, place: 'X' } });
+    expect(reasonOf(inX)).toBe('refused-by-app'); // passed every decision; the run is the person's own rights
+  });
+});
